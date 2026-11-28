@@ -76,6 +76,15 @@ def shell(cmd, check=False):
     return out
 
 
+def hide_ime():
+    """The soft keyboard covers the job list (MainActivity refocuses the URL
+    field on resume, e.g. returning from the share picker). BACK is consumed
+    by the IME when shown, so this can never finish the activity."""
+    if 'mInputShown=true' in shell('dumpsys input_method'):
+        shell('input keyevent 4')
+        time.sleep(0.8)
+
+
 def dump_ui(retries=6):
     """Capture the current view hierarchy via uiautomator dump.
 
@@ -85,6 +94,7 @@ def dump_ui(retries=6):
     real screen showed the job row). Hung dumps are retried; UiAutomation
     needs a settle moment between attempts after a timeout.
     """
+    hide_ime()
     last = ''
     for attempt in range(retries):
         shell('rm -f /sdcard/getsub_ui.xml')
