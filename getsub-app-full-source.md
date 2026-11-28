@@ -1,6 +1,6 @@
 # GetSub App — Complete Source Bundle
 
-- Generated (UTC): 2026-11-28 06:27:01
+- Generated (UTC): 2026-11-28 06:45:58
 - Version: v2.5.3 + CI tooling (see `PROJECT_CAPSULE.md` §28–29)
 - Project root: `~/getsub-app` | Package: `com.getsub.share`
 - Rebuild: `cd ~/getsub-app && bash build.sh`
@@ -222,12 +222,18 @@ public class JobStore {
     public static final String STATUS_ERROR = "Error";
 
     public static synchronized int addJob(Context ctx, String url) {
+        return addJob(ctx, url, "en");
+    }
+
+    /** v2.6: jobs record the requested language (CI asserts the plumbing). */
+    public static synchronized int addJob(Context ctx, String url, String lang) {
         JSONArray jobs = readAll(ctx);
         int id = nextId(jobs);
         JSONObject job = new JSONObject();
         try {
             job.put("id", id);
             job.put("url", url);
+            job.put("lang", lang == null || lang.trim().isEmpty() ? "en" : lang);
             job.put("status", STATUS_QUEUED);
             job.put("result", "");
             job.put("time", timestamp());
@@ -677,7 +683,7 @@ public class MainActivity extends Activity {
                             "Paste a YouTube link first", Toast.LENGTH_SHORT).show();
                     return;
                 }
-                int jobId = JobStore.addJob(MainActivity.this, text);
+                int jobId = JobStore.addJob(MainActivity.this, text, lang);
                 Intent si = new Intent(MainActivity.this, SubtitleDownloadService.class);
                 si.putExtra(SubtitleDownloadService.EXTRA_JOB_ID, jobId);
                 si.putExtra(SubtitleDownloadService.EXTRA_URL, text);
@@ -1208,7 +1214,7 @@ public class ShareActivity extends Activity {
     }
 
     private void startJob(String url) {
-        int jobId = JobStore.addJob(this, url);
+        int jobId = JobStore.addJob(this, url, lang);
         Intent si = new Intent(this, SubtitleDownloadService.class);
         si.putExtra(SubtitleDownloadService.EXTRA_JOB_ID, jobId);
         si.putExtra(SubtitleDownloadService.EXTRA_URL, url);

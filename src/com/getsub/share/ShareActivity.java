@@ -130,7 +130,7 @@ public class ShareActivity extends Activity {
     }
 
     private void startJob(String url) {
-        int jobId = JobStore.addJob(this, url);
+        int jobId = JobStore.addJob(this, url, lang);
         Intent si = new Intent(this, SubtitleDownloadService.class);
         si.putExtra(SubtitleDownloadService.EXTRA_JOB_ID, jobId);
         si.putExtra(SubtitleDownloadService.EXTRA_URL, url);

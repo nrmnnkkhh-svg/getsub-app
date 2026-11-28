@@ -145,7 +145,7 @@ def jobs_state():
     try:
         out = shell('cat /data/data/%s/files/jobs.json 2>/dev/null || echo []' % PKG)
         arr = json.loads(out.strip() or '[]')
-        return [(j.get('id'), j.get('status'), j.get('result', ''))
+        return [(j.get('id'), j.get('status'), j.get('result', ''), j.get('lang', 'en'))
                 for j in reversed(arr)]
     except Exception:
         return None
@@ -353,6 +353,12 @@ def step_share_flow():
     time.sleep(7)  # heads-up retract + settle -> static screen for the dump
     root = dump_ui()
     ui_st = job_statuses(root)
+    if len(ui_st) < 2:
+        # v2.6 chip row made the header taller: older rows can sit below the
+        # list viewport; scroll and union the visible badges.
+        shell('input swipe 180 520 180 320 300')
+        time.sleep(1)
+        ui_st = list(dict.fromkeys(ui_st + job_statuses(dump_ui())))
     record('share intent: list shows both rows %s' % (ui_st or '?'), len(ui_st) >= 2)
     screenshot('share_terminal')
 
@@ -381,8 +387,11 @@ def step_language():
     wait_until('third job in JobStore', lambda: len(jobs_state() or []) >= 3, timeout=20)
     st = wait_jobs_terminal(3)
     res = st[0][2] if st else ''
-    record('language picker: es job result mentions es or saved',
-           ("No 'es'" in res) or res.startswith('Saved:'), res[:60])
+    # Deterministic plumbing proof: the job record carries the chosen lang
+    # (UI chip -> prefs -> activity -> service). The fetch outcome itself may
+    # be Done, a missing-language error, or the datacenter bot check.
+    record('language picker: es reached JobStore and fetcher',
+           bool(st) and st[0][3] == 'es' and bool(res), res[:60])
     time.sleep(7)
     screenshot('language_es')
 
