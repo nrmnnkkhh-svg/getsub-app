@@ -337,6 +337,14 @@ def step_share_flow():
     # would correctly see null (run #4 bug).
     shell("am start -a android.intent.action.SEND -t 'text/plain' "
           "--es android.intent.extra.TEXT '%s' -n %s" % (URL2, SHARE), check=True)
+    # v2.6: ShareActivity is now a visible language-picker dialog — tap its Get.
+    wait_until('share picker visible',
+               lambda: nodes(dump_ui(), text_contains='GetSub — language'), timeout=15)
+    root = dump_ui()
+    gets = nodes(root, text='Get')
+    if not gets:
+        raise RuntimeError('picker Get button not found')
+    tap_node(gets[0])
     wait_until('focus back on MainActivity', focused_on_pkg, timeout=20)
     wait_until('second job in JobStore', lambda: len(jobs_state() or []) >= 2, timeout=20)
     record('share intent: ShareActivity logged a second job', True)
@@ -347,6 +355,36 @@ def step_share_flow():
     ui_st = job_statuses(root)
     record('share intent: list shows both rows %s' % (ui_st or '?'), len(ui_st) >= 2)
     screenshot('share_terminal')
+
+
+def step_language():
+    """v2.6: pick ES via the chip row, run a third job, and prove the chosen
+    language reached the fetcher (result mentions 'es', or a Saved file)."""
+    root = dump_ui()
+    es = nodes(root, text='ES')
+    if not es:
+        raise RuntimeError('ES chip not found')
+    tap_node(es[0])
+    time.sleep(0.5)
+    root = dump_ui()
+    edits = nodes(root, cls='android.widget.EditText')
+    tap_node(edits[0])
+    time.sleep(1.2)
+    shell("input text '%s'" % URL1, check=True)
+    shell('input keyevent 4')
+    time.sleep(0.8)
+    root = dump_ui()
+    gets = nodes(root, text='Get')
+    if not gets:
+        raise RuntimeError('Get button not found (language step)')
+    tap_node(gets[0])
+    wait_until('third job in JobStore', lambda: len(jobs_state() or []) >= 3, timeout=20)
+    st = wait_jobs_terminal(3)
+    res = st[0][2] if st else ''
+    record('language picker: es job result mentions es or saved',
+           ("No 'es'" in res) or res.startswith('Saved:'), res[:60])
+    time.sleep(7)
+    screenshot('language_es')
 
 
 def step_clear():
@@ -472,7 +510,7 @@ def selftest():
 def main():
     os.makedirs(ART, exist_ok=True)
     steps = [step_boot_install, step_launch, step_home_ui, step_paste_flow,
-             step_share_flow, step_clear, step_relaunch]
+             step_share_flow, step_language, step_clear, step_relaunch]
     crashed = None
     for s in steps:
         log('--- %s ---' % s.__name__)

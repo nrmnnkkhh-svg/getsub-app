@@ -21,7 +21,6 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ProgressBar;
-import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -51,8 +50,9 @@ public class MainActivity extends Activity {
     private JobAdapter  adapter;
     /** Signature of the job set currently rendered (v2.5.4, see loadJobs). */
     private String      renderedSig = null;
-    /** Signature of the job set currently rendered (v2.5.4, see loadJobs). */
-    private String      renderedSig = null;
+    /** v2.6: selected subtitle language (persisted via LangPicker prefs). */
+    private String      lang;
+    private LinearLayout chipHost;
 
     private final Handler  handler = new Handler(Looper.getMainLooper());
     private final Runnable poller  = new Runnable() {
@@ -165,14 +165,6 @@ public class MainActivity extends Activity {
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         editLp.setMargins(0, 0, dp(10), 0);
 
-        // v2.6: subtitle language selector (persisted between launches).
-        // Must exist before the Get button's listener captures it.
-        final Spinner langSpinner = new Spinner(this);
-        langSpinner.setAdapter(Lang.darkAdapter(this));
-        langSpinner.setSelection(Lang.loadIndex(this));
-        langSpinner.setBackground(roundRect(C_INPUT, dp(12)));
-        langSpinner.setPadding(dp(12), dp(6), dp(8), dp(6));
-
         Button fetchBtn = new Button(this);
         fetchBtn.setText("Get");
         fetchBtn.setTextColor(Color.WHITE);
@@ -190,18 +182,15 @@ public class MainActivity extends Activity {
                             "Paste a YouTube link first", Toast.LENGTH_SHORT).show();
                     return;
                 }
-                int langIdx = langSpinner.getSelectedItemPosition();
-                Lang.saveIndex(MainActivity.this, langIdx);
-                String langCode = Lang.codeAt(langIdx);
                 int jobId = JobStore.addJob(MainActivity.this, text);
                 Intent si = new Intent(MainActivity.this, SubtitleDownloadService.class);
                 si.putExtra(SubtitleDownloadService.EXTRA_JOB_ID, jobId);
                 si.putExtra(SubtitleDownloadService.EXTRA_URL, text);
-                si.putExtra(SubtitleDownloadService.EXTRA_LANG, langCode);
+                si.putExtra(SubtitleDownloadService.EXTRA_LANG, lang);
                 startForegroundService(si);
                 urlInput.setText("");
                 Toast.makeText(MainActivity.this,
-                        "GetSub: fetching " + langCode + " subtitles...", Toast.LENGTH_SHORT).show();
+                        "GetSub: fetching subtitles...", Toast.LENGTH_SHORT).show();
                 loadJobs();
             }
         });
@@ -210,29 +199,16 @@ public class MainActivity extends Activity {
         inputRow.addView(fetchBtn);
         header.addView(inputRow, inputRowLp);
 
-        // Language row (v2.6): muted label + the styled spinner
-        LinearLayout langRow = new LinearLayout(this);
-        langRow.setOrientation(LinearLayout.HORIZONTAL);
-        langRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams langRowLp = new LinearLayout.LayoutParams(
+        // ── Language chips (v2.6) ─────────────────────────────────────────────
+        lang = LangPicker.get(this);
+        chipHost = new LinearLayout(this);
+        chipHost.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        langRowLp.setMargins(0, dp(10), 0, 0);
-
-        TextView langLabel = new TextView(this);
-        langLabel.setText("LANGUAGE");
-        langLabel.setTextColor(C_TEXT2);
-        langLabel.setTextSize(10);
-        langLabel.setTypeface(null, Typeface.BOLD);
-        langLabel.setLetterSpacing(0.15f);
-        LinearLayout.LayoutParams langLabelLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        langLabelLp.setMargins(dp(4), 0, dp(12), 0);
-        langRow.addView(langLabel, langLabelLp);
-        langRow.addView(langSpinner, new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        header.addView(langRow, langRowLp);
+        chipLp.setMargins(0, dp(10), 0, 0);
+        header.addView(chipHost, chipLp);
+        rebuildChips();
 
         root.addView(header);
 
@@ -345,6 +321,18 @@ public class MainActivity extends Activity {
     }
 
     // ── Data ──────────────────────────────────────────────────────────────────
+
+    /** v2.6: rebuild the language chip row after a selection change. */
+    private void rebuildChips() {
+        chipHost.removeAllViews();
+        chipHost.addView(LangPicker.build(this, lang, new LangPicker.Listener() {
+            @Override
+            public void onLanguage(String code) {
+                lang = code;
+                rebuildChips();
+            }
+        }));
+    }
 
     private void loadJobs() {
         JSONArray arr = JobStore.getAllNewestFirst(this);

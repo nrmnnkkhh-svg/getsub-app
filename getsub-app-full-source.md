@@ -1,6 +1,6 @@
 # GetSub App — Complete Source Bundle
 
-- Generated (UTC): 2026-11-09 15:57:35
+- Generated (UTC): 2026-11-28 06:27:01
 - Version: v2.5.3 + CI tooling (see `PROJECT_CAPSULE.md` §28–29)
 - Project root: `~/getsub-app` | Package: `com.getsub.share`
 - Rebuild: `cd ~/getsub-app && bash build.sh`
@@ -13,10 +13,11 @@
 2. `build.sh`
 3. `res/values/strings.xml`
 4. `src/com/getsub/share/JobStore.java`
-5. `src/com/getsub/share/MainActivity.java`
-6. `src/com/getsub/share/ShareActivity.java`
-7. `src/com/getsub/share/SubtitleDownloadService.java`
-8. `src/com/getsub/share/SubtitleFetcher.java`
+5. `src/com/getsub/share/LangPicker.java`
+6. `src/com/getsub/share/MainActivity.java`
+7. `src/com/getsub/share/ShareActivity.java`
+8. `src/com/getsub/share/SubtitleDownloadService.java`
+9. `src/com/getsub/share/SubtitleFetcher.java`
 
 ---
 
@@ -128,7 +129,8 @@ aapt2 link \
 
 echo "=== Step 3: Compile Java ==="
 javac \
-  -source 1.8 -target 1.8 -encoding UTF-8 \
+  -source 1.8 -target 1.8 \
+  -encoding UTF-8 \
   -classpath "$ANDROID_JAR" \
   -d "$OBJ" \
   "$GEN/com/getsub/share/R.java" \
@@ -350,6 +352,144 @@ public class JobStore {
 
 ---
 
+## FILE: `src/com/getsub/share/LangPicker.java`
+
+```java
+package com.getsub.share;
+
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.EditText;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.Locale;
+
+/**
+ * v2.6: shared language chip-row builder used by MainActivity (paste flow)
+ * and ShareActivity (share flow picker dialog). Zero-dependency UI in the
+ * v2.3 dark palette. The chosen code persists in app-private prefs; the
+ * trailing "..." chip opens a prompt accepting any code (e.g. en-US, zh-Hans).
+ */
+public class LangPicker {
+
+    public static final String[] COMMON =
+            {"en", "es", "de", "fr", "ja", "pt", "hi", "ar", "ru", "ko"};
+
+    private static final String PREFS = "getsub_prefs";
+    private static final String KEY_LANG = "lang";
+
+    public interface Listener {
+        void onLanguage(String code);
+    }
+
+    public static String get(Context ctx) {
+        SharedPreferences p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String v = p.getString(KEY_LANG, "en");
+        return (v == null || v.trim().isEmpty()) ? "en" : v;
+    }
+
+    public static void set(Context ctx, String code) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString(KEY_LANG, code).apply();
+    }
+
+    public static boolean isCommon(String code) {
+        for (String c : COMMON) {
+            if (c.equals(code)) return true;
+        }
+        return false;
+    }
+
+    /** Horizontal, scrollable chip row; taps report the code via listener. */
+    public static HorizontalScrollView build(final Context ctx, String selected,
+                                             final Listener listener) {
+        HorizontalScrollView scroll = new HorizontalScrollView(ctx);
+        scroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        for (final String code : COMMON) {
+            row.addView(chip(ctx, code, code.equals(selected), new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    set(ctx, code);
+                    listener.onLanguage(code);
+                }
+            }));
+        }
+        boolean customSelected = !isCommon(selected);
+        row.addView(chip(ctx, customSelected ? selected : "...", customSelected,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        promptCustom(ctx, listener);
+                    }
+                }));
+        scroll.addView(row, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        return scroll;
+    }
+
+    private static TextView chip(Context ctx, String label, boolean selected,
+                                 View.OnClickListener onClick) {
+        TextView t = new TextView(ctx);
+        t.setText(label.toUpperCase(Locale.ROOT));
+        t.setTextSize(12);
+        t.setTypeface(null, Typeface.BOLD);
+        t.setPadding(dp(ctx, 14), dp(ctx, 8), dp(ctx, 14), dp(ctx, 8));
+        t.setBackground(MainActivity.roundRect(
+                selected ? MainActivity.C_ACCENT : MainActivity.C_INPUT, dp(ctx, 10)));
+        t.setTextColor(selected ? Color.WHITE : MainActivity.C_TEXT2);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, 0, dp(ctx, 6), 0);
+        t.setLayoutParams(lp);
+        t.setOnClickListener(onClick);
+        return t;
+    }
+
+    private static void promptCustom(final Context ctx, final Listener listener) {
+        final EditText input = new EditText(ctx);
+        input.setHint("e.g. en-US, pt-BR, zh-Hans");
+        input.setSingleLine(true);
+        new AlertDialog.Builder(ctx)
+                .setTitle("Subtitle language")
+                .setView(input)
+                .setPositiveButton("Use", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        String code = input.getText().toString().trim().toLowerCase(Locale.ROOT);
+                        if (code.isEmpty()) {
+                            Toast.makeText(ctx, "Enter a language code first",
+                                    Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        set(ctx, code);
+                        listener.onLanguage(code);
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private static int dp(Context c, int v) {
+        return Math.round(v * c.getResources().getDisplayMetrics().density);
+    }
+}
+```
+
+---
+
 ## FILE: `src/com/getsub/share/MainActivity.java`
 
 ```java
@@ -376,7 +516,6 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ProgressBar;
-import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -406,8 +545,9 @@ public class MainActivity extends Activity {
     private JobAdapter  adapter;
     /** Signature of the job set currently rendered (v2.5.4, see loadJobs). */
     private String      renderedSig = null;
-    /** Signature of the job set currently rendered (v2.5.4, see loadJobs). */
-    private String      renderedSig = null;
+    /** v2.6: selected subtitle language (persisted via LangPicker prefs). */
+    private String      lang;
+    private LinearLayout chipHost;
 
     private final Handler  handler = new Handler(Looper.getMainLooper());
     private final Runnable poller  = new Runnable() {
@@ -520,14 +660,6 @@ public class MainActivity extends Activity {
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         editLp.setMargins(0, 0, dp(10), 0);
 
-        // v2.6: subtitle language selector (persisted between launches).
-        // Must exist before the Get button's listener captures it.
-        final Spinner langSpinner = new Spinner(this);
-        langSpinner.setAdapter(Lang.darkAdapter(this));
-        langSpinner.setSelection(Lang.loadIndex(this));
-        langSpinner.setBackground(roundRect(C_INPUT, dp(12)));
-        langSpinner.setPadding(dp(12), dp(6), dp(8), dp(6));
-
         Button fetchBtn = new Button(this);
         fetchBtn.setText("Get");
         fetchBtn.setTextColor(Color.WHITE);
@@ -545,18 +677,15 @@ public class MainActivity extends Activity {
                             "Paste a YouTube link first", Toast.LENGTH_SHORT).show();
                     return;
                 }
-                int langIdx = langSpinner.getSelectedItemPosition();
-                Lang.saveIndex(MainActivity.this, langIdx);
-                String langCode = Lang.codeAt(langIdx);
                 int jobId = JobStore.addJob(MainActivity.this, text);
                 Intent si = new Intent(MainActivity.this, SubtitleDownloadService.class);
                 si.putExtra(SubtitleDownloadService.EXTRA_JOB_ID, jobId);
                 si.putExtra(SubtitleDownloadService.EXTRA_URL, text);
-                si.putExtra(SubtitleDownloadService.EXTRA_LANG, langCode);
+                si.putExtra(SubtitleDownloadService.EXTRA_LANG, lang);
                 startForegroundService(si);
                 urlInput.setText("");
                 Toast.makeText(MainActivity.this,
-                        "GetSub: fetching " + langCode + " subtitles...", Toast.LENGTH_SHORT).show();
+                        "GetSub: fetching subtitles...", Toast.LENGTH_SHORT).show();
                 loadJobs();
             }
         });
@@ -565,29 +694,16 @@ public class MainActivity extends Activity {
         inputRow.addView(fetchBtn);
         header.addView(inputRow, inputRowLp);
 
-        // Language row (v2.6): muted label + the styled spinner
-        LinearLayout langRow = new LinearLayout(this);
-        langRow.setOrientation(LinearLayout.HORIZONTAL);
-        langRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams langRowLp = new LinearLayout.LayoutParams(
+        // ── Language chips (v2.6) ─────────────────────────────────────────────
+        lang = LangPicker.get(this);
+        chipHost = new LinearLayout(this);
+        chipHost.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        langRowLp.setMargins(0, dp(10), 0, 0);
-
-        TextView langLabel = new TextView(this);
-        langLabel.setText("LANGUAGE");
-        langLabel.setTextColor(C_TEXT2);
-        langLabel.setTextSize(10);
-        langLabel.setTypeface(null, Typeface.BOLD);
-        langLabel.setLetterSpacing(0.15f);
-        LinearLayout.LayoutParams langLabelLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        langLabelLp.setMargins(dp(4), 0, dp(12), 0);
-        langRow.addView(langLabel, langLabelLp);
-        langRow.addView(langSpinner, new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        header.addView(langRow, langRowLp);
+        chipLp.setMargins(0, dp(10), 0, 0);
+        header.addView(chipHost, chipLp);
+        rebuildChips();
 
         root.addView(header);
 
@@ -700,6 +816,18 @@ public class MainActivity extends Activity {
     }
 
     // ── Data ──────────────────────────────────────────────────────────────────
+
+    /** v2.6: rebuild the language chip row after a selection change. */
+    private void rebuildChips() {
+        chipHost.removeAllViews();
+        chipHost.addView(LangPicker.build(this, lang, new LangPicker.Listener() {
+            @Override
+            public void onLanguage(String code) {
+                lang = code;
+                rebuildChips();
+            }
+        }));
+    }
 
     private void loadJobs() {
         JSONArray arr = JobStore.getAllNewestFirst(this);
@@ -951,27 +1079,27 @@ public class MainActivity extends Activity {
 package com.getsub.share;
 
 import android.app.Activity;
-import android.app.AlertDialog;
-import android.content.DialogInterface;
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Typeface;
 import android.os.Bundle;
-import android.widget.ArrayAdapter;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
 import android.widget.LinearLayout;
-import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
 /**
- * Share-sheet entry point.
- *
- * v2.6: shows a small language picker before fetching (the share intent
- * carries only the link, so the language must be chosen here; v1.2-v2.5
- * silently used "en"). Shown from this otherwise invisible activity
- * (Theme.Translucent.NoTitleBar), so the share sheet still feels instant.
+ * v2.6: the share entry point now shows a tiny language-picker dialog before
+ * starting the job (v2.0–v2.5: invisible Theme.NoDisplay pass-through, always
+ * 'en'). The translucent theme keeps it feeling like a dialog floating over
+ * whatever app the share came from. Cancel = no job at all.
  */
 public class ShareActivity extends Activity {
 
-    private boolean started = false;
+    private String lang;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -982,75 +1110,112 @@ public class ShareActivity extends Activity {
         if (in != null && Intent.ACTION_SEND.equals(in.getAction())) {
             sharedText = in.getStringExtra(Intent.EXTRA_TEXT);
         }
-
         if (sharedText == null || sharedText.trim().length() == 0) {
             Toast.makeText(this, "GetSub: no link found in share", Toast.LENGTH_SHORT).show();
             finish();
             return;
         }
+        final String url = sharedText.trim();
+        lang = LangPicker.get(this);
 
-        final String text = sharedText.trim();
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER);
+        root.setPadding(dp(32), dp(32), dp(32), dp(32));
 
-        final Spinner spinner = new Spinner(this);
-        ArrayAdapter<String> adapter = Lang.plainAdapter(this);
-        spinner.setAdapter(adapter);
-        spinner.setSelection(Lang.loadIndex(this));
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(MainActivity.roundRect(MainActivity.C_SURFACE, dp(16)));
+        card.setPadding(dp(20), dp(20), dp(20), dp(20));
 
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(24), dp(16), dp(24), dp(0));
+        TextView title = new TextView(this);
+        title.setText("GetSub — language");
+        title.setTextColor(MainActivity.C_TEXT1);
+        title.setTextSize(17);
+        title.setTypeface(null, Typeface.BOLD);
+        card.addView(title);
 
-        TextView hint = new TextView(this);
-        hint.setText("Subtitle language");
-        hint.setTextSize(13);
-        box.addView(hint, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
-        box.addView(spinner, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
+        TextView link = new TextView(this);
+        link.setText(url);
+        link.setTextColor(MainActivity.C_TEXT2);
+        link.setTextSize(12);
+        link.setSingleLine(true);
+        link.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        LinearLayout.LayoutParams linkLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        linkLp.setMargins(0, dp(6), 0, dp(12));
+        card.addView(link, linkLp);
 
-        AlertDialog.Builder b = new AlertDialog.Builder(this)
-                .setTitle("GetSub - fetch subtitles?")
-                .setView(box)
-                .setPositiveButton("Fetch", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int which) {
-                        int idx = spinner.getSelectedItemPosition();
-                        Lang.saveIndex(ShareActivity.this, idx);
-                        startJob(text, Lang.codeAt(idx));
-                        finish();
-                    }
-                })
-                .setNegativeButton("Cancel", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int which) {
-                        finish();
-                    }
-                })
-                .setOnCancelListener(new DialogInterface.OnCancelListener() {
-                    @Override
-                    public void onCancel(DialogInterface d) {
-                        finish();
-                    }
-                });
-        b.show();
+        final LinearLayout chipHost = new LinearLayout(this);
+        chipHost.setOrientation(LinearLayout.HORIZONTAL);
+        card.addView(chipHost, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        rebuildChips(chipHost);
+
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        buttons.setGravity(Gravity.END);
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        btnLp.setMargins(0, dp(16), 0, 0);
+
+        Button cancel = new Button(this);
+        cancel.setText("Cancel");
+        cancel.setAllCaps(false);
+        cancel.setTextColor(MainActivity.C_TEXT2);
+        cancel.setBackground(MainActivity.roundRect(MainActivity.C_INPUT, dp(10)));
+        cancel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                finish();
+            }
+        });
+        LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        cancelLp.setMargins(0, 0, dp(8), 0);
+        buttons.addView(cancel, cancelLp);
+
+        Button get = new Button(this);
+        get.setText("Get");
+        get.setAllCaps(false);
+        get.setTextColor(Color.WHITE);
+        get.setTypeface(null, Typeface.BOLD);
+        get.setBackground(MainActivity.roundRect(MainActivity.C_ACCENT, dp(10)));
+        get.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startJob(url);
+            }
+        });
+        buttons.addView(get, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        card.addView(buttons, btnLp);
+
+        root.addView(card, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        setContentView(root);
     }
 
-    /** Log the job and hand off to the download service (pre-v2.6 flow). */
-    private void startJob(String sharedText, String lang) {
-        if (started) {
-            return;
-        }
-        started = true;
-        int jobId = JobStore.addJob(this, sharedText);
-        Intent serviceIntent = new Intent(this, SubtitleDownloadService.class);
-        serviceIntent.putExtra(SubtitleDownloadService.EXTRA_JOB_ID, jobId);
-        serviceIntent.putExtra(SubtitleDownloadService.EXTRA_URL, sharedText);
-        serviceIntent.putExtra(SubtitleDownloadService.EXTRA_LANG, lang);
-        startForegroundService(serviceIntent);
-        Toast.makeText(this, "GetSub: fetching " + lang + " subtitles...",
-                Toast.LENGTH_SHORT).show();
+    private void rebuildChips(final LinearLayout host) {
+        host.removeAllViews();
+        host.addView(LangPicker.build(this, lang, new LangPicker.Listener() {
+            @Override
+            public void onLanguage(String code) {
+                lang = code;
+                rebuildChips(host);
+            }
+        }));
+    }
+
+    private void startJob(String url) {
+        int jobId = JobStore.addJob(this, url);
+        Intent si = new Intent(this, SubtitleDownloadService.class);
+        si.putExtra(SubtitleDownloadService.EXTRA_JOB_ID, jobId);
+        si.putExtra(SubtitleDownloadService.EXTRA_URL, url);
+        si.putExtra(SubtitleDownloadService.EXTRA_LANG, lang);
+        startForegroundService(si);
+        Toast.makeText(this, "GetSub: fetching subtitles...", Toast.LENGTH_SHORT).show();
+        finish();
     }
 
     private int dp(int v) {
@@ -1672,21 +1837,33 @@ public class SubtitleFetcher {
     }
 
     static JSONObject findTrack(JSONArray tracks, String wantLang) throws Exception {
-        JSONObject autoMatch = null;
+        // v2.6: case-insensitive, with region-variant fallback tiers:
+        // exact manual > exact asr > variant manual > variant asr.
+        // Variants: want 'en' matches track 'en-US'; want 'pt-BR' matches 'pt'.
+        String want = wantLang == null ? "en" : wantLang.trim().toLowerCase(java.util.Locale.ROOT);
+        String wantBase = want.split("-")[0];
         List<String> available = new ArrayList<String>();
+        JSONObject exactAsr = null, varManual = null, varAsr = null;
         for (int i = 0; i < tracks.length(); i++) {
             JSONObject t = tracks.getJSONObject(i);
-            String lc = t.optString("languageCode", "");
-            if (!available.contains(lc)) available.add(lc);
-            if (lc.equals(wantLang)) {
-                if (!"asr".equals(t.optString("kind", ""))) {
-                    return t; // prefer a manual/uploaded track over auto-generated
-                } else if (autoMatch == null) {
-                    autoMatch = t;
+            String raw = t.optString("languageCode", "");
+            String lc = raw.toLowerCase(java.util.Locale.ROOT);
+            if (!available.contains(raw)) available.add(raw);
+            boolean asr = "asr".equals(t.optString("kind", ""));
+            if (lc.equals(want)) {
+                if (!asr) return t; // prefer manual/uploaded over auto-generated
+                if (exactAsr == null) exactAsr = t;
+            } else if (lc.startsWith(wantBase + "-") || want.startsWith(lc + "-")) {
+                if (!asr) {
+                    if (varManual == null) varManual = t;
+                } else if (varAsr == null) {
+                    varAsr = t;
                 }
             }
         }
-        if (autoMatch != null) return autoMatch;
+        if (exactAsr != null) return exactAsr;
+        if (varManual != null) return varManual;
+        if (varAsr != null) return varAsr;
         throw new Exception("No '" + wantLang + "' subtitles found. Available: " + joinList(available, ", "));
     }
 

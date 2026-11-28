@@ -414,21 +414,33 @@ public class SubtitleFetcher {
     }
 
     static JSONObject findTrack(JSONArray tracks, String wantLang) throws Exception {
-        JSONObject autoMatch = null;
+        // v2.6: case-insensitive, with region-variant fallback tiers:
+        // exact manual > exact asr > variant manual > variant asr.
+        // Variants: want 'en' matches track 'en-US'; want 'pt-BR' matches 'pt'.
+        String want = wantLang == null ? "en" : wantLang.trim().toLowerCase(java.util.Locale.ROOT);
+        String wantBase = want.split("-")[0];
         List<String> available = new ArrayList<String>();
+        JSONObject exactAsr = null, varManual = null, varAsr = null;
         for (int i = 0; i < tracks.length(); i++) {
             JSONObject t = tracks.getJSONObject(i);
-            String lc = t.optString("languageCode", "");
-            if (!available.contains(lc)) available.add(lc);
-            if (lc.equals(wantLang)) {
-                if (!"asr".equals(t.optString("kind", ""))) {
-                    return t; // prefer a manual/uploaded track over auto-generated
-                } else if (autoMatch == null) {
-                    autoMatch = t;
+            String raw = t.optString("languageCode", "");
+            String lc = raw.toLowerCase(java.util.Locale.ROOT);
+            if (!available.contains(raw)) available.add(raw);
+            boolean asr = "asr".equals(t.optString("kind", ""));
+            if (lc.equals(want)) {
+                if (!asr) return t; // prefer manual/uploaded over auto-generated
+                if (exactAsr == null) exactAsr = t;
+            } else if (lc.startsWith(wantBase + "-") || want.startsWith(lc + "-")) {
+                if (!asr) {
+                    if (varManual == null) varManual = t;
+                } else if (varAsr == null) {
+                    varAsr = t;
                 }
             }
         }
-        if (autoMatch != null) return autoMatch;
+        if (exactAsr != null) return exactAsr;
+        if (varManual != null) return varManual;
+        if (varAsr != null) return varAsr;
         throw new Exception("No '" + wantLang + "' subtitles found. Available: " + joinList(available, ", "));
     }
 

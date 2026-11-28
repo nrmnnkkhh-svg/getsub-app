@@ -163,6 +163,22 @@ public class TestParsers {
         check("findTrack: missing lang lists available",
                 msg.contains("No 'en'") && msg.contains("es") && msg.contains("fr"));
 
+        // ---- v2.6: case-insensitive + region-variant matching ----
+        JSONArray enUS = new JSONArray();
+        enUS.put(new JSONObject("{\"languageCode\":\"en-US\",\"baseUrl\":\"u5\"}"));
+        check("findTrack: want en matches en-US track",
+                "u5".equals(SubtitleFetcher.findTrack(enUS, "en").getString("baseUrl")));
+        JSONArray ptOnly = new JSONArray();
+        ptOnly.put(new JSONObject("{\"languageCode\":\"pt\",\"baseUrl\":\"u6\"}"));
+        check("findTrack: want pt-BR matches pt track",
+                "u6".equals(SubtitleFetcher.findTrack(ptOnly, "pt-BR").getString("baseUrl")));
+        JSONArray enGBasr = new JSONArray();
+        enGBasr.put(new JSONObject("{\"languageCode\":\"en-GB\",\"kind\":\"asr\",\"baseUrl\":\"u7\"}"));
+        check("findTrack: variant asr used when only option",
+                "u7".equals(SubtitleFetcher.findTrack(enGBasr, "en").getString("baseUrl")));
+        check("findTrack: case-insensitive want",
+                "u2".equals(SubtitleFetcher.findTrack(manualFirst, "EN").getString("baseUrl")));
+
         // ---- sanitizeFilename ----
         check("filename: forbidden chars -> spaces",
                 "My Video a b c d e f".equals(SubtitleFetcher.sanitizeFilename("My/Video: a*b?\"c<d>e|f")));

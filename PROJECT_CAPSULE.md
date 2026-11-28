@@ -1605,3 +1605,21 @@ Same keystore, so it installs as a clean upgrade. One difference from before: th
 - **Benefits:** less view churn and battery use, smoother scrolling, and settled screens that accessibility tooling (and CI visual checks) can capture.
 - **Verified:** local build green; parser suite untouched (no fetcher change); driver selftest 14/14; CI run #4 = on-device verdict.
 
+## 32. Stage 3 — CI signs with the phone keystore (GitHub Secret) + version stamping (Sep 21, 2026)
+
+- **Secret:** `GETSUB_KEYSTORE_B64` = base64 of the phone's `~/.debug.keystore`, set by the user directly from Termux via `gh secret set` (the value never passes through the AI/sandbox). The workflow decodes it when present and hands it to `build.sh` via the existing `GETSUB_KEYSTORE` override; without it, an ephemeral key is generated and the log says so loudly. Alias/passwords (`debug`/`android`) match the project's one-time setup, so `build.sh` defaults suffice.
+- **Version stamping:** `build.sh` Step 2 now accepts `GETSUB_VERSION_NAME` / `GETSUB_VERSION_CODE` → `aapt2 link --version-name/--version-code`. CI stamps `ci-<run_number>` (the run number links straight to the exact CI build); Termux builds stay unstamped. `MainActivity`'s tagline appends the versionName when present ("YouTube subtitle downloader · ci-47").
+- **Upgrade semantics:** versionCode = run number (monotonic). Consequence: installing an unstamped Termux build (code 0) over a stamped CI build is a version downgrade and Android will refuse it — CI is now the primary install channel by design.
+- **One-time migration:** the APK currently on the phone carries run #6's ephemeral signature, so the first secret-signed install still needs one uninstall (history list resets; saved .txt files stay). Every install after that is a seamless upgrade.
+- **Verified:** local build with stamping (`aapt2 dump badging` shows versionName/Code), parser suite + golden identical, driver selftest 14/14; CI verdict = the first run after this commit.
+
+## 33. v2.6 — language picker (Sep 22, 2026)
+
+- **What:** subtitle language is now selectable on both entry points instead of always `en`. New `LangPicker.java`: horizontal chip row (EN ES DE FR JA PT HI AR RU KO + a "…" chip opening a prompt for any code, e.g. `en-US`, `zh-Hans`), dark-palette styling, selection persisted in app-private prefs (`getsub_prefs/lang`).
+- **MainActivity:** chip row under the URL field; the paste flow sends the selected language to the service.
+- **ShareActivity:** was an invisible `Theme.NoDisplay` pass-through; now a **translucent picker dialog** (manifest theme `Theme.Translucent.NoTitleBar`) showing the shared link, the chip row, and Cancel/Get. Cancel creates no job; Get starts the job with the chosen language. Same `JobStore` + service flow as before.
+- **`SubtitleFetcher.findTrack` upgraded:** case-insensitive matching with region-variant fallback tiers — exact manual > exact asr > variant manual > variant asr (`en` matches `en-US`; `pt-BR` matches `pt`). Missing-language errors still list what's available.
+- **CI coverage:** the share step now taps the picker's Get; a new `step_language` selects the ES chip, runs a third job and asserts the result mentions `es` (or a Saved file) — proving the chosen language reaches the fetcher end-to-end. CLEAR step now handles 3 jobs. Parser suite grew 40 → 44 checks (variant/case cases); full-source bundle now covers **9** sources.
+- **Verified:** local build green (LangPicker compiled by build.sh's glob), parser suite 44/44 + golden identical, driver selftest 14/14; CI run #9 = on-device verdict. Install = seamless upgrade, tagline `ci-9`.
+- **Portability fix found during local verification:** `javac` now gets explicit `-encoding UTF-8` in `build.sh` and `ci/run_parser_tests.sh` — sources contain UTF-8 (comment rules, em-dashes); on POSIX-locale machines javac otherwise defaults to US-ASCII and floods "unmappable character" errors. CI runners were UTF-8 already; Termux unaffected.
+
