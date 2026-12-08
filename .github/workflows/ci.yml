@@ -54,7 +54,7 @@ jobs:
           bash build.sh
           cp build/apk/app.apk ci-artifacts/getsub-app-ci.apk
 
-      - name: Parser suite (44 checks) + golden diff vs the Python CLI formatter
+      - name: Parser suite (40 checks) + golden diff vs the Python CLI formatter
         run: bash ci/run_parser_tests.sh
 
       - name: Enable KVM (hardware acceleration for the emulator)

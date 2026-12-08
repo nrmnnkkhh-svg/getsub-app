@@ -11,6 +11,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -414,33 +415,36 @@ public class SubtitleFetcher {
     }
 
     static JSONObject findTrack(JSONArray tracks, String wantLang) throws Exception {
-        // v2.6: case-insensitive, with region-variant fallback tiers:
-        // exact manual > exact asr > variant manual > variant asr.
-        // Variants: want 'en' matches track 'en-US'; want 'pt-BR' matches 'pt'.
-        String want = wantLang == null ? "en" : wantLang.trim().toLowerCase(java.util.Locale.ROOT);
-        String wantBase = want.split("-")[0];
+        // v2.6 matching passes, best first: exact > case-insensitive >
+        // dash-prefix ("en" matches "en-US"/"en-GB"); within each pass a
+        // manual/uploaded track beats an auto-generated (asr) one.
+        JSONObject exactManual = null, exactAuto = null;
+        JSONObject ciManual = null, ciAuto = null;
+        JSONObject prefixManual = null, prefixAuto = null;
         List<String> available = new ArrayList<String>();
-        JSONObject exactAsr = null, varManual = null, varAsr = null;
+        String want = wantLang == null ? "" : wantLang.trim();
+        String wantLower = want.toLowerCase(Locale.ROOT);
         for (int i = 0; i < tracks.length(); i++) {
             JSONObject t = tracks.getJSONObject(i);
-            String raw = t.optString("languageCode", "");
-            String lc = raw.toLowerCase(java.util.Locale.ROOT);
-            if (!available.contains(raw)) available.add(raw);
-            boolean asr = "asr".equals(t.optString("kind", ""));
+            String lc = t.optString("languageCode", "");
+            if (!available.contains(lc)) available.add(lc);
+            boolean auto = "asr".equals(t.optString("kind", ""));
+            String lcLower = lc.toLowerCase(Locale.ROOT);
             if (lc.equals(want)) {
-                if (!asr) return t; // prefer manual/uploaded over auto-generated
-                if (exactAsr == null) exactAsr = t;
-            } else if (lc.startsWith(wantBase + "-") || want.startsWith(lc + "-")) {
-                if (!asr) {
-                    if (varManual == null) varManual = t;
-                } else if (varAsr == null) {
-                    varAsr = t;
-                }
+                if (auto) { if (exactAuto == null) exactAuto = t; }
+                else if (exactManual == null) exactManual = t;
+            } else if (lcLower.equals(wantLower)) {
+                if (auto) { if (ciAuto == null) ciAuto = t; }
+                else if (ciManual == null) ciManual = t;
+            } else if (want.length() > 0 && lcLower.startsWith(wantLower + "-")) {
+                if (auto) { if (prefixAuto == null) prefixAuto = t; }
+                else if (prefixManual == null) prefixManual = t;
             }
         }
-        if (exactAsr != null) return exactAsr;
-        if (varManual != null) return varManual;
-        if (varAsr != null) return varAsr;
+        JSONObject[] prefs = {exactManual, exactAuto, ciManual, ciAuto, prefixManual, prefixAuto};
+        for (JSONObject t : prefs) {
+            if (t != null) return t;
+        }
         throw new Exception("No '" + wantLang + "' subtitles found. Available: " + joinList(available, ", "));
     }
 

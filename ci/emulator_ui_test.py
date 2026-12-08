@@ -76,15 +76,6 @@ def shell(cmd, check=False):
     return out
 
 
-def hide_ime():
-    """The soft keyboard covers the job list (MainActivity refocuses the URL
-    field on resume, e.g. returning from the share picker). BACK is consumed
-    by the IME when shown, so this can never finish the activity."""
-    if 'mInputShown=true' in shell('dumpsys input_method'):
-        shell('input keyevent 4')
-        time.sleep(0.8)
-
-
 def dump_ui(retries=6):
     """Capture the current view hierarchy via uiautomator dump.
 
@@ -94,7 +85,6 @@ def dump_ui(retries=6):
     real screen showed the job row). Hung dumps are retried; UiAutomation
     needs a settle moment between attempts after a timeout.
     """
-    hide_ime()
     last = ''
     for attempt in range(retries):
         shell('rm -f /sdcard/getsub_ui.xml')
@@ -155,7 +145,7 @@ def jobs_state():
     try:
         out = shell('cat /data/data/%s/files/jobs.json 2>/dev/null || echo []' % PKG)
         arr = json.loads(out.strip() or '[]')
-        return [(j.get('id'), j.get('status'), j.get('result', ''), j.get('lang', 'en'))
+        return [(j.get('id'), j.get('status'), j.get('result', ''))
                 for j in reversed(arr)]
     except Exception:
         return None
@@ -277,6 +267,7 @@ def step_home_ui():
         ('header "GetSub"', nodes(root, text='GetSub')),
         ('tagline', nodes(root, text_contains='subtitle downloader')),
         ('link input field', nodes(root, cls='android.widget.EditText')),
+        ('language field (default en)', nodes(root, text='en')),
         ('Get button', nodes(root, text='Get')),
         ('RECENT DOWNLOADS label', nodes(root, text='RECENT DOWNLOADS')),
         ('CLEAR button', nodes(root, text='CLEAR')),
@@ -342,68 +333,40 @@ def step_paste_flow():
 
 
 def step_share_flow():
-    # --es (STRING extra), exactly like Android's share sheet sends
-    # EXTRA_TEXT; --eu would put a Uri in the bundle and ShareActivity
-    # would correctly see null (run #4 bug).
-    shell("am start -a android.intent.action.SEND -t 'text/plain' "
-          "--es android.intent.extra.TEXT '%s' -n %s" % (URL2, SHARE), check=True)
-    # v2.6: ShareActivity is now a visible language-picker dialog — tap its Get.
-    wait_until('share picker visible',
-               lambda: nodes(dump_ui(), text_contains='GetSub — language'), timeout=15)
-    root = dump_ui()
-    gets = nodes(root, text='Get')
-    if not gets:
-        raise RuntimeError('picker Get button not found')
-    tap_node(gets[0])
-    wait_until('focus back on MainActivity', focused_on_pkg, timeout=20)
-    wait_until('second job in JobStore', lambda: len(jobs_state() or []) >= 2, timeout=20)
+    # v2.6: sharing now opens a language-picker dialog over the sharing app.
+    # Test BOTH paths: Cancel (must create no job) and Get (starts the job).
+    before = len(jobs_state() or [])
+    share_cmd = ("am start -a android.intent.action.SEND -t 'text/plain' "
+                 "--es android.intent.extra.TEXT '%s' -n %s" % (URL2, SHARE))
+    shell(share_cmd, check=True)
+    wait_until('share language picker',
+               lambda: nodes(dump_ui(), text_contains='Fetch subtitles for'), timeout=15)
+    cancel = [n for n in nodes(dump_ui(), cls='android.widget.Button')
+              if (n.get('text') or '').strip().upper() == 'CANCEL']
+    if not cancel:
+        raise RuntimeError('share picker Cancel button not found')
+    tap_node(cancel[0])
+    time.sleep(1.5)
+    record('share picker: Cancel adds no job', len(jobs_state() or []) == before)
+
+    shell(share_cmd, check=True)
+    wait_until('share language picker',
+               lambda: nodes(dump_ui(), text_contains='Fetch subtitles for'), timeout=15)
+    screenshot('share_picker')
+    getb = [n for n in nodes(dump_ui(), cls='android.widget.Button')
+            if (n.get('text') or '').strip().upper() == 'GET']
+    if not getb:
+        raise RuntimeError('share picker Get button not found')
+    tap_node(getb[0])
+    wait_until('second job in JobStore', lambda: len(jobs_state() or []) >= before + 1, timeout=20)
     record('share intent: ShareActivity logged a second job', True)
-    st = wait_jobs_terminal(2)
+    st = wait_jobs_terminal(before + 1)
     record('share intent: both jobs terminal', len(st) >= 2 and all(s[1] != 'Queued' for s in st))
     time.sleep(7)  # heads-up retract + settle -> static screen for the dump
     root = dump_ui()
     ui_st = job_statuses(root)
-    if len(ui_st) < 2:
-        # v2.6 chip row made the header taller: older rows can sit below the
-        # list viewport; scroll and union the visible badges.
-        shell('input swipe 180 520 180 320 300')
-        time.sleep(1)
-        ui_st = list(dict.fromkeys(ui_st + job_statuses(dump_ui())))
     record('share intent: list shows both rows %s' % (ui_st or '?'), len(ui_st) >= 2)
     screenshot('share_terminal')
-
-
-def step_language():
-    """v2.6: pick ES via the chip row, run a third job, and prove the chosen
-    language reached the fetcher (result mentions 'es', or a Saved file)."""
-    root = dump_ui()
-    es = nodes(root, text='ES')
-    if not es:
-        raise RuntimeError('ES chip not found')
-    tap_node(es[0])
-    time.sleep(0.5)
-    root = dump_ui()
-    edits = nodes(root, cls='android.widget.EditText')
-    tap_node(edits[0])
-    time.sleep(1.2)
-    shell("input text '%s'" % URL1, check=True)
-    shell('input keyevent 4')
-    time.sleep(0.8)
-    root = dump_ui()
-    gets = nodes(root, text='Get')
-    if not gets:
-        raise RuntimeError('Get button not found (language step)')
-    tap_node(gets[0])
-    wait_until('third job in JobStore', lambda: len(jobs_state() or []) >= 3, timeout=20)
-    st = wait_jobs_terminal(3)
-    res = st[0][2] if st else ''
-    # Deterministic plumbing proof: the job record carries the chosen lang
-    # (UI chip -> prefs -> activity -> service). The fetch outcome itself may
-    # be Done, a missing-language error, or the datacenter bot check.
-    record('language picker: es reached JobStore and fetcher',
-           bool(st) and st[0][3] == 'es' and bool(res), res[:60])
-    time.sleep(7)
-    screenshot('language_es')
 
 
 def step_clear():
@@ -529,7 +492,7 @@ def selftest():
 def main():
     os.makedirs(ART, exist_ok=True)
     steps = [step_boot_install, step_launch, step_home_ui, step_paste_flow,
-             step_share_flow, step_language, step_clear, step_relaunch]
+             step_share_flow, step_clear, step_relaunch]
     crashed = None
     for s in steps:
         log('--- %s ---' % s.__name__)

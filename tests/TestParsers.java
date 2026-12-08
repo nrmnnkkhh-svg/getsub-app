@@ -162,22 +162,24 @@ public class TestParsers {
         }
         check("findTrack: missing lang lists available",
                 msg.contains("No 'en'") && msg.contains("es") && msg.contains("fr"));
-
-        // ---- v2.6: case-insensitive + region-variant matching ----
-        JSONArray enUS = new JSONArray();
-        enUS.put(new JSONObject("{\"languageCode\":\"en-US\",\"baseUrl\":\"u5\"}"));
-        check("findTrack: want en matches en-US track",
-                "u5".equals(SubtitleFetcher.findTrack(enUS, "en").getString("baseUrl")));
-        JSONArray ptOnly = new JSONArray();
-        ptOnly.put(new JSONObject("{\"languageCode\":\"pt\",\"baseUrl\":\"u6\"}"));
-        check("findTrack: want pt-BR matches pt track",
-                "u6".equals(SubtitleFetcher.findTrack(ptOnly, "pt-BR").getString("baseUrl")));
-        JSONArray enGBasr = new JSONArray();
-        enGBasr.put(new JSONObject("{\"languageCode\":\"en-GB\",\"kind\":\"asr\",\"baseUrl\":\"u7\"}"));
-        check("findTrack: variant asr used when only option",
-                "u7".equals(SubtitleFetcher.findTrack(enGBasr, "en").getString("baseUrl")));
-        check("findTrack: case-insensitive want",
-                "u2".equals(SubtitleFetcher.findTrack(manualFirst, "EN").getString("baseUrl")));
+        JSONArray ciTracks = new JSONArray();
+        ciTracks.put(new JSONObject("{\"languageCode\":\"EN\",\"baseUrl\":\"u5\"}"));
+        check("findTrack: case-insensitive match",
+                "u5".equals(SubtitleFetcher.findTrack(ciTracks, "en").getString("baseUrl")));
+        JSONArray prefTracks = new JSONArray();
+        prefTracks.put(new JSONObject("{\"languageCode\":\"en-US\",\"baseUrl\":\"u6\"}"));
+        check("findTrack: dash-prefix fallback",
+                "u6".equals(SubtitleFetcher.findTrack(prefTracks, "en").getString("baseUrl")));
+        JSONArray prefBoth = new JSONArray();
+        prefBoth.put(new JSONObject("{\"languageCode\":\"en-US\",\"kind\":\"asr\",\"baseUrl\":\"u7\"}"));
+        prefBoth.put(new JSONObject("{\"languageCode\":\"en-GB\",\"baseUrl\":\"u8\"}"));
+        check("findTrack: prefix manual beats prefix asr",
+                "u8".equals(SubtitleFetcher.findTrack(prefBoth, "en").getString("baseUrl")));
+        JSONArray exactBeats = new JSONArray();
+        exactBeats.put(new JSONObject("{\"languageCode\":\"en-US\",\"baseUrl\":\"u9\"}"));
+        exactBeats.put(new JSONObject("{\"languageCode\":\"en\",\"kind\":\"asr\",\"baseUrl\":\"u10\"}"));
+        check("findTrack: exact asr beats prefix manual",
+                "u10".equals(SubtitleFetcher.findTrack(exactBeats, "en").getString("baseUrl")));
 
         // ---- sanitizeFilename ----
         check("filename: forbidden chars -> spaces",

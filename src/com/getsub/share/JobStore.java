@@ -29,7 +29,6 @@ public class JobStore {
         return addJob(ctx, url, "en");
     }
 
-    /** v2.6: jobs record the requested language (CI asserts the plumbing). */
     public static synchronized int addJob(Context ctx, String url, String lang) {
         JSONArray jobs = readAll(ctx);
         int id = nextId(jobs);
@@ -37,9 +36,9 @@ public class JobStore {
         try {
             job.put("id", id);
             job.put("url", url);
-            job.put("lang", lang == null || lang.trim().isEmpty() ? "en" : lang);
             job.put("status", STATUS_QUEUED);
             job.put("result", "");
+            job.put("lang", lang == null || lang.isEmpty() ? "en" : lang);
             job.put("time", timestamp());
         } catch (JSONException e) {
             // fields are all simple strings/ints; this shouldn't happen

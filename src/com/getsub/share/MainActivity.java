@@ -50,9 +50,6 @@ public class MainActivity extends Activity {
     private JobAdapter  adapter;
     /** Signature of the job set currently rendered (v2.5.4, see loadJobs). */
     private String      renderedSig = null;
-    /** v2.6: selected subtitle language (persisted via LangPicker prefs). */
-    private String      lang;
-    private LinearLayout chipHost;
 
     private final Handler  handler = new Handler(Looper.getMainLooper());
     private final Runnable poller  = new Runnable() {
@@ -165,6 +162,23 @@ public class MainActivity extends Activity {
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         editLp.setMargins(0, 0, dp(10), 0);
 
+        // v2.6: language-code field (remembers last choice; default en).
+        // Declared before fetchBtn because its onClick reads it.
+        final EditText langInput = new EditText(this);
+        langInput.setText(getSharedPreferences("getsub", MODE_PRIVATE)
+                .getString("lang", "en"));
+        langInput.setHint("en");
+        langInput.setHintTextColor(C_TEXT2);
+        langInput.setTextColor(C_TEXT1);
+        langInput.setTextSize(14);
+        langInput.setSingleLine(true);
+        langInput.setGravity(Gravity.CENTER);
+        langInput.setBackground(roundRect(C_INPUT, dp(12)));
+        langInput.setPadding(dp(10), dp(14), dp(10), dp(14));
+        LinearLayout.LayoutParams langLp = new LinearLayout.LayoutParams(
+                dp(56), LinearLayout.LayoutParams.WRAP_CONTENT);
+        langLp.setMargins(0, 0, dp(10), 0);
+
         Button fetchBtn = new Button(this);
         fetchBtn.setText("Get");
         fetchBtn.setTextColor(Color.WHITE);
@@ -182,6 +196,10 @@ public class MainActivity extends Activity {
                             "Paste a YouTube link first", Toast.LENGTH_SHORT).show();
                     return;
                 }
+                String lang = langInput.getText().toString().trim();
+                if (lang.isEmpty()) lang = "en";
+                getSharedPreferences("getsub", MODE_PRIVATE)
+                        .edit().putString("lang", lang).apply();
                 int jobId = JobStore.addJob(MainActivity.this, text, lang);
                 Intent si = new Intent(MainActivity.this, SubtitleDownloadService.class);
                 si.putExtra(SubtitleDownloadService.EXTRA_JOB_ID, jobId);
@@ -196,19 +214,9 @@ public class MainActivity extends Activity {
         });
 
         inputRow.addView(urlInput, editLp);
+        inputRow.addView(langInput, langLp);
         inputRow.addView(fetchBtn);
         header.addView(inputRow, inputRowLp);
-
-        // ── Language chips (v2.6) ─────────────────────────────────────────────
-        lang = LangPicker.get(this);
-        chipHost = new LinearLayout(this);
-        chipHost.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        chipLp.setMargins(0, dp(10), 0, 0);
-        header.addView(chipHost, chipLp);
-        rebuildChips();
 
         root.addView(header);
 
@@ -321,18 +329,6 @@ public class MainActivity extends Activity {
     }
 
     // ── Data ──────────────────────────────────────────────────────────────────
-
-    /** v2.6: rebuild the language chip row after a selection change. */
-    private void rebuildChips() {
-        chipHost.removeAllViews();
-        chipHost.addView(LangPicker.build(this, lang, new LangPicker.Listener() {
-            @Override
-            public void onLanguage(String code) {
-                lang = code;
-                rebuildChips();
-            }
-        }));
-    }
 
     private void loadJobs() {
         JSONArray arr = JobStore.getAllNewestFirst(this);
@@ -517,7 +513,7 @@ public class MainActivity extends Activity {
 
             if (!time.isEmpty()) {
                 TextView timeTv = new TextView(ctx);
-                timeTv.setText(time);
+                timeTv.setText(time + "  \u00b7  " + job.optString("lang", "en"));
                 timeTv.setTextColor(C_TEXT2);
                 timeTv.setTextSize(11);
                 LinearLayout.LayoutParams timeLp = new LinearLayout.LayoutParams(
