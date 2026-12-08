@@ -40,7 +40,8 @@ public class PickerActivity extends Activity {
 
         final EditText langInput = new EditText(this);
         langInput.setSingleLine(true);
-        langInput.setText("en");
+        langInput.setText(getSharedPreferences("getsub", MODE_PRIVATE)
+                .getString("lang", "en"));
         langInput.setSelectAllOnFocus(true);
         langInput.setGravity(Gravity.CENTER);
         box.addView(langInput);
@@ -51,7 +52,7 @@ public class PickerActivity extends Activity {
         hint.setTextSize(12);
         box.addView(hint);
 
-        new AlertDialog.Builder(this)
+        AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("GetSub — subtitle language")
                 .setMessage(shared)
                 .setView(box)
@@ -62,6 +63,9 @@ public class PickerActivity extends Activity {
                         if (lang.length() == 0) {
                             lang = "en";
                         }
+                        getSharedPreferences("getsub", MODE_PRIVATE)
+                                .edit().putString("lang", lang).apply();
+                        hideKeyboard(langInput);
                         int jobId = JobStore.addJob(PickerActivity.this, shared, lang);
                         Intent si = new Intent(PickerActivity.this, SubtitleDownloadService.class);
                         si.putExtra(SubtitleDownloadService.EXTRA_JOB_ID, jobId);
@@ -76,15 +80,32 @@ public class PickerActivity extends Activity {
                 .setNegativeButton("Cancel", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int which) {
+                        hideKeyboard(langInput);
                         finish();
                     }
                 })
                 .setOnCancelListener(new DialogInterface.OnCancelListener() {
                     @Override
                     public void onCancel(DialogInterface d) {
+                        hideKeyboard(langInput);
                         finish();
                     }
                 })
-                .show();
+                .create();
+        // v2.6.1: never auto-open the soft keyboard for the picker field —
+        // a lingering IME covers the job list / empty state after dismiss
+        // (CI run #31: rows behind the keyboard are invisible to the user
+        // and to accessibility dumps).
+        dialog.getWindow().setSoftInputMode(
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        dialog.show();
+    }
+
+    private void hideKeyboard(android.view.View v) {
+        android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null && v != null) {
+            imm.hideSoftInputFromWindow(v.getWindowToken(), 0);
+        }
     }
 }

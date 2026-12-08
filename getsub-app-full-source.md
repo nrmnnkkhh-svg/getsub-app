@@ -1,6 +1,6 @@
 # GetSub App — Complete Source Bundle
 
-- Generated (UTC): 2026-12-08 20:00:49
+- Generated (UTC): 2026-12-08 20:12:39
 - Version: v2.5.3 + CI tooling (see `PROJECT_CAPSULE.md` §28–29)
 - Project root: `~/getsub-app` | Package: `com.getsub.share`
 - Rebuild: `cd ~/getsub-app && bash build.sh`
@@ -534,7 +534,8 @@ public class MainActivity extends Activity {
 
         // v2.6: compact language field (select-all-on-focus: typing replaces 'en')
         final EditText langInput = new EditText(this);
-        langInput.setText("en");
+        langInput.setText(getSharedPreferences("getsub", MODE_PRIVATE)
+                .getString("lang", "en"));
         langInput.setHint("en");
         langInput.setHintTextColor(C_TEXT2);
         langInput.setTextColor(C_TEXT1);
@@ -565,14 +566,21 @@ public class MainActivity extends Activity {
                             "Paste a YouTube link first", Toast.LENGTH_SHORT).show();
                     return;
                 }
-                int jobId = JobStore.addJob(MainActivity.this, text,
-                        langInput.getText().toString().trim());
+                String lang = langInput.getText().toString().trim();
+                if (lang.isEmpty()) lang = "en";
+                getSharedPreferences("getsub", MODE_PRIVATE)
+                        .edit().putString("lang", lang).apply();
+                // v2.6.1: drop the keyboard so the fresh job row is visible
+                android.view.inputmethod.InputMethodManager imm =
+                        (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                if (imm != null) {
+                    imm.hideSoftInputFromWindow(urlInput.getWindowToken(), 0);
+                }
+                int jobId = JobStore.addJob(MainActivity.this, text, lang);
                 Intent si = new Intent(MainActivity.this, SubtitleDownloadService.class);
                 si.putExtra(SubtitleDownloadService.EXTRA_JOB_ID, jobId);
                 si.putExtra(SubtitleDownloadService.EXTRA_URL, text);
-                String lang = langInput.getText().toString().trim();
-                si.putExtra(SubtitleDownloadService.EXTRA_LANG,
-                        lang.isEmpty() ? "en" : lang);
+                si.putExtra(SubtitleDownloadService.EXTRA_LANG, lang);
                 startForegroundService(si);
                 urlInput.setText("");
                 Toast.makeText(MainActivity.this,
@@ -987,7 +995,8 @@ public class PickerActivity extends Activity {
 
         final EditText langInput = new EditText(this);
         langInput.setSingleLine(true);
-        langInput.setText("en");
+        langInput.setText(getSharedPreferences("getsub", MODE_PRIVATE)
+                .getString("lang", "en"));
         langInput.setSelectAllOnFocus(true);
         langInput.setGravity(Gravity.CENTER);
         box.addView(langInput);
@@ -998,7 +1007,7 @@ public class PickerActivity extends Activity {
         hint.setTextSize(12);
         box.addView(hint);
 
-        new AlertDialog.Builder(this)
+        AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("GetSub — subtitle language")
                 .setMessage(shared)
                 .setView(box)
@@ -1009,6 +1018,9 @@ public class PickerActivity extends Activity {
                         if (lang.length() == 0) {
                             lang = "en";
                         }
+                        getSharedPreferences("getsub", MODE_PRIVATE)
+                                .edit().putString("lang", lang).apply();
+                        hideKeyboard(langInput);
                         int jobId = JobStore.addJob(PickerActivity.this, shared, lang);
                         Intent si = new Intent(PickerActivity.this, SubtitleDownloadService.class);
                         si.putExtra(SubtitleDownloadService.EXTRA_JOB_ID, jobId);
@@ -1023,16 +1035,33 @@ public class PickerActivity extends Activity {
                 .setNegativeButton("Cancel", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int which) {
+                        hideKeyboard(langInput);
                         finish();
                     }
                 })
                 .setOnCancelListener(new DialogInterface.OnCancelListener() {
                     @Override
                     public void onCancel(DialogInterface d) {
+                        hideKeyboard(langInput);
                         finish();
                     }
                 })
-                .show();
+                .create();
+        // v2.6.1: never auto-open the soft keyboard for the picker field —
+        // a lingering IME covers the job list / empty state after dismiss
+        // (CI run #31: rows behind the keyboard are invisible to the user
+        // and to accessibility dumps).
+        dialog.getWindow().setSoftInputMode(
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        dialog.show();
+    }
+
+    private void hideKeyboard(android.view.View v) {
+        android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null && v != null) {
+            imm.hideSoftInputFromWindow(v.getWindowToken(), 0);
+        }
     }
 }
 ```
@@ -1288,6 +1317,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -1691,21 +1721,36 @@ public class SubtitleFetcher {
     }
 
     static JSONObject findTrack(JSONArray tracks, String wantLang) throws Exception {
-        JSONObject autoMatch = null;
+        // v2.6.1 (restored): ordered matching passes — exact > case-insensitive
+        // > dash-prefix ("en" matches "en-US"/"en-GB"); within each pass a
+        // manual/uploaded track beats an auto-generated (asr) one.
+        JSONObject exactManual = null, exactAuto = null;
+        JSONObject ciManual = null, ciAuto = null;
+        JSONObject prefixManual = null, prefixAuto = null;
         List<String> available = new ArrayList<String>();
+        String want = wantLang == null ? "" : wantLang.trim();
+        String wantLower = want.toLowerCase(Locale.ROOT);
         for (int i = 0; i < tracks.length(); i++) {
             JSONObject t = tracks.getJSONObject(i);
             String lc = t.optString("languageCode", "");
             if (!available.contains(lc)) available.add(lc);
-            if (lc.equals(wantLang)) {
-                if (!"asr".equals(t.optString("kind", ""))) {
-                    return t; // prefer a manual/uploaded track over auto-generated
-                } else if (autoMatch == null) {
-                    autoMatch = t;
-                }
+            boolean auto = "asr".equals(t.optString("kind", ""));
+            String lcLower = lc.toLowerCase(Locale.ROOT);
+            if (lc.equals(want)) {
+                if (auto) { if (exactAuto == null) exactAuto = t; }
+                else if (exactManual == null) exactManual = t;
+            } else if (lcLower.equals(wantLower)) {
+                if (auto) { if (ciAuto == null) ciAuto = t; }
+                else if (ciManual == null) ciManual = t;
+            } else if (want.length() > 0 && lcLower.startsWith(wantLower + "-")) {
+                if (auto) { if (prefixAuto == null) prefixAuto = t; }
+                else if (prefixManual == null) prefixManual = t;
             }
         }
-        if (autoMatch != null) return autoMatch;
+        JSONObject[] prefs = {exactManual, exactAuto, ciManual, ciAuto, prefixManual, prefixAuto};
+        for (JSONObject t : prefs) {
+            if (t != null) return t;
+        }
         throw new Exception("No '" + wantLang + "' subtitles found. Available: " + joinList(available, ", "));
     }
 

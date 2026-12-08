@@ -11,6 +11,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -414,21 +415,36 @@ public class SubtitleFetcher {
     }
 
     static JSONObject findTrack(JSONArray tracks, String wantLang) throws Exception {
-        JSONObject autoMatch = null;
+        // v2.6.1 (restored): ordered matching passes — exact > case-insensitive
+        // > dash-prefix ("en" matches "en-US"/"en-GB"); within each pass a
+        // manual/uploaded track beats an auto-generated (asr) one.
+        JSONObject exactManual = null, exactAuto = null;
+        JSONObject ciManual = null, ciAuto = null;
+        JSONObject prefixManual = null, prefixAuto = null;
         List<String> available = new ArrayList<String>();
+        String want = wantLang == null ? "" : wantLang.trim();
+        String wantLower = want.toLowerCase(Locale.ROOT);
         for (int i = 0; i < tracks.length(); i++) {
             JSONObject t = tracks.getJSONObject(i);
             String lc = t.optString("languageCode", "");
             if (!available.contains(lc)) available.add(lc);
-            if (lc.equals(wantLang)) {
-                if (!"asr".equals(t.optString("kind", ""))) {
-                    return t; // prefer a manual/uploaded track over auto-generated
-                } else if (autoMatch == null) {
-                    autoMatch = t;
-                }
+            boolean auto = "asr".equals(t.optString("kind", ""));
+            String lcLower = lc.toLowerCase(Locale.ROOT);
+            if (lc.equals(want)) {
+                if (auto) { if (exactAuto == null) exactAuto = t; }
+                else if (exactManual == null) exactManual = t;
+            } else if (lcLower.equals(wantLower)) {
+                if (auto) { if (ciAuto == null) ciAuto = t; }
+                else if (ciManual == null) ciManual = t;
+            } else if (want.length() > 0 && lcLower.startsWith(wantLower + "-")) {
+                if (auto) { if (prefixAuto == null) prefixAuto = t; }
+                else if (prefixManual == null) prefixManual = t;
             }
         }
-        if (autoMatch != null) return autoMatch;
+        JSONObject[] prefs = {exactManual, exactAuto, ciManual, ciAuto, prefixManual, prefixAuto};
+        for (JSONObject t : prefs) {
+            if (t != null) return t;
+        }
         throw new Exception("No '" + wantLang + "' subtitles found. Available: " + joinList(available, ", "));
     }
 

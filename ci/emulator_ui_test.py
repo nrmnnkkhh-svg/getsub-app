@@ -366,12 +366,25 @@ def step_share_flow():
     # --es (STRING extra), exactly like Android's share sheet sends
     # EXTRA_TEXT; --eu would put a Uri in the bundle and ShareActivity
     # would correctly see null (run #4 bug).
-    shell("am start -a android.intent.action.SEND -t 'text/plain' "
-          "--es android.intent.extra.TEXT '%s' -n %s" % (URL2, SHARE), check=True)
+    shell_cmd = ("am start -a android.intent.action.SEND -t 'text/plain' "
+                 "--es android.intent.extra.TEXT '%s' -n %s" % (URL2, SHARE))
+    shell(shell_cmd, check=True)
     # v2.6: ShareActivity forwards to the PickerActivity dialog; confirm it.
     wait_until('language picker dialog',
                lambda: nodes(dump_ui(), text_contains='subtitle language'), timeout=15)
     screenshot('share_picker')
+    # v2.6.1: Cancel path must not create a job
+    before = len(jobs_state() or [])
+    cancel = [n for n in nodes(dump_ui(), cls='android.widget.Button')
+              if (n.get('text') or '').strip().upper() == 'CANCEL']
+    if not cancel:
+        raise RuntimeError('picker Cancel button not found')
+    tap_node(cancel[0])
+    time.sleep(1.5)
+    record('share picker: Cancel adds no job', len(jobs_state() or []) == before)
+    shell(shell_cmd, check=True)
+    wait_until('language picker dialog',
+               lambda: nodes(dump_ui(), text_contains='subtitle language'), timeout=15)
     btns = [n for n in nodes(dump_ui(), cls='android.widget.Button')
             if (n.get('text') or '').strip().upper() == 'FETCH']
     if not btns:
