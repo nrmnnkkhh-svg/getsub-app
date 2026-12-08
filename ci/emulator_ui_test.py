@@ -198,11 +198,14 @@ def tap_node(n):
 
 
 def defocus():
-    """Tap the non-focusable action-bar area: clears EditText focus and hides
-    the soft keyboard. A covered lower screen makes uiautomator skip nodes
-    (job rows / empty state) -- run #32's three failures were all this."""
-    shell('input tap 180 60')
-    time.sleep(0.7)
+    """Hide the soft keyboard if (and only if) it is shown: a covered lower
+    screen makes uiautomator skip nodes (job rows / empty state). BACK is
+    sent ONLY when mInputShown=true -- otherwise it would finish the
+    activity or cancel a dialog. MainActivity also declares
+    windowSoftInputMode=stateHidden so the IME never re-ambushes on resume."""
+    if 'mInputShown=true' in shell('dumpsys input_method'):
+        shell('input keyevent 4')
+        time.sleep(0.7)
 
 
 def screenshot(name):
