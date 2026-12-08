@@ -267,10 +267,10 @@ def step_home_ui():
         ('header "GetSub"', nodes(root, text='GetSub')),
         ('tagline', nodes(root, text_contains='subtitle downloader')),
         ('link input field', nodes(root, cls='android.widget.EditText')),
-        ('language field (default en)', nodes(root, text='en')),
         ('Get button', nodes(root, text='Get')),
         ('RECENT DOWNLOADS label', nodes(root, text='RECENT DOWNLOADS')),
         ('CLEAR button', nodes(root, text='CLEAR')),
+        ('language field (default en)', nodes(root, text='en')),
         ('empty state ("No downloads yet")', nodes(root, text='No downloads yet')),
     ]
     for name, hits in checks:
@@ -289,6 +289,19 @@ def step_paste_flow():
     time.sleep(1)
     screenshot('typed_url')
     shell('input keyevent 4')  # dismiss soft keyboard so Get is reachable
+    time.sleep(1)
+
+    # v2.6 language plumbing, deterministic: request a code no video has.
+    # findTrack must answer "No 'zz' subtitles found. Available: ...".
+    lang_nodes = [n for n in nodes(dump_ui(), cls='android.widget.EditText')
+                  if (n.get('text') or '') == 'en']
+    if not lang_nodes:
+        raise RuntimeError('language field not found')
+    tap_node(lang_nodes[0])
+    time.sleep(1)
+    shell("input text 'zz'", check=True)   # select-all-on-focus replaces 'en'
+    time.sleep(0.5)
+    shell('input keyevent 4')
     time.sleep(1)
 
     root = dump_ui()
@@ -314,6 +327,9 @@ def step_paste_flow():
     st = wait_jobs_terminal(1)
     record('paste flow: job reached terminal status %s' % (st[0][1] if st else '?',),
            st and st[0][1] in ('Done', 'Error'))
+    res = st[0][2] if st else ''
+    record('paste flow: language code honored (zz rejected w/ available list)',
+           res.startswith("No 'zz'"), res[:90])
 
     time.sleep(7)  # let the heads-up retract + list poller settle -> static screen
     record('paste flow: result notification posted', notif_pkg_present())
@@ -333,34 +349,24 @@ def step_paste_flow():
 
 
 def step_share_flow():
-    # v2.6: sharing now opens a language-picker dialog over the sharing app.
-    # Test BOTH paths: Cancel (must create no job) and Get (starts the job).
-    before = len(jobs_state() or [])
-    share_cmd = ("am start -a android.intent.action.SEND -t 'text/plain' "
-                 "--es android.intent.extra.TEXT '%s' -n %s" % (URL2, SHARE))
-    shell(share_cmd, check=True)
-    wait_until('share language picker',
-               lambda: nodes(dump_ui(), text_contains='Fetch subtitles for'), timeout=15)
-    cancel = [n for n in nodes(dump_ui(), cls='android.widget.Button')
-              if (n.get('text') or '').strip().upper() == 'CANCEL']
-    if not cancel:
-        raise RuntimeError('share picker Cancel button not found')
-    tap_node(cancel[0])
-    time.sleep(1.5)
-    record('share picker: Cancel adds no job', len(jobs_state() or []) == before)
-
-    shell(share_cmd, check=True)
-    wait_until('share language picker',
-               lambda: nodes(dump_ui(), text_contains='Fetch subtitles for'), timeout=15)
+    # --es (STRING extra), exactly like Android's share sheet sends
+    # EXTRA_TEXT; --eu would put a Uri in the bundle and ShareActivity
+    # would correctly see null (run #4 bug).
+    shell("am start -a android.intent.action.SEND -t 'text/plain' "
+          "--es android.intent.extra.TEXT '%s' -n %s" % (URL2, SHARE), check=True)
+    # v2.6: ShareActivity forwards to the PickerActivity dialog; confirm it.
+    wait_until('language picker dialog',
+               lambda: nodes(dump_ui(), text_contains='subtitle language'), timeout=15)
     screenshot('share_picker')
-    getb = [n for n in nodes(dump_ui(), cls='android.widget.Button')
-            if (n.get('text') or '').strip().upper() == 'GET']
-    if not getb:
-        raise RuntimeError('share picker Get button not found')
-    tap_node(getb[0])
-    wait_until('second job in JobStore', lambda: len(jobs_state() or []) >= before + 1, timeout=20)
+    btns = [n for n in nodes(dump_ui(), cls='android.widget.Button')
+            if (n.get('text') or '').strip().upper() == 'FETCH']
+    if not btns:
+        raise RuntimeError('picker Fetch button not found')
+    tap_node(btns[0])
+    wait_until('focus back on MainActivity', focused_on_pkg, timeout=20)
+    wait_until('second job in JobStore', lambda: len(jobs_state() or []) >= 2, timeout=20)
     record('share intent: ShareActivity logged a second job', True)
-    st = wait_jobs_terminal(before + 1)
+    st = wait_jobs_terminal(2)
     record('share intent: both jobs terminal', len(st) >= 2 and all(s[1] != 'Queued' for s in st))
     time.sleep(7)  # heads-up retract + settle -> static screen for the dump
     root = dump_ui()
@@ -414,6 +420,7 @@ HOME_XML = '''<hierarchy rotation="0">
   <node class="android.widget.TextView" text="GetSub" bounds="[60,150][300,210]"/>
   <node class="android.widget.TextView" text="YouTube subtitle downloader" bounds="[120,214][700,250]"/>
   <node class="android.widget.EditText" text="" bounds="[60,300][800,390]"/>
+  <node class="android.widget.EditText" text="en" bounds="[810,300][866,390]"/>
   <node class="android.widget.Button" text="Get" bounds="[830,300][1020,390]"/>
   <node class="android.widget.TextView" text="RECENT DOWNLOADS" bounds="[60,450][500,480]"/>
   <node class="android.widget.TextView" text="CLEAR" bounds="[900,450][1020,480]"/>
@@ -455,7 +462,8 @@ def selftest():
     checks = [
         ('find header text', len(nodes(root, text='GetSub')) == 1),
         ('find tagline contains', len(nodes(root, text_contains='subtitle downloader')) == 1),
-        ('find EditText by class', len(nodes(root, cls='android.widget.EditText')) == 1),
+        ('find EditText by class', len(nodes(root, cls='android.widget.EditText')) == 2),
+        ('lang field defaults to en', len(nodes(root, text='en')) == 1),
         ('Get button center math', center(nodes(root, text='Get')[0]) == (925, 345)),
         ('empty state present', len(nodes(root, text='No downloads yet')) == 1),
         ('empty view by resource-id', len(nodes(root, rid='android:id/empty')) == 1),

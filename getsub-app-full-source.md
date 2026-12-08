@@ -1,6 +1,6 @@
 # GetSub App — Complete Source Bundle
 
-- Generated (UTC): 2026-12-08 19:56:02
+- Generated (UTC): 2026-12-08 20:00:49
 - Version: v2.5.3 + CI tooling (see `PROJECT_CAPSULE.md` §28–29)
 - Project root: `~/getsub-app` | Package: `com.getsub.share`
 - Rebuild: `cd ~/getsub-app && bash build.sh`
@@ -14,9 +14,10 @@
 3. `res/values/strings.xml`
 4. `src/com/getsub/share/JobStore.java`
 5. `src/com/getsub/share/MainActivity.java`
-6. `src/com/getsub/share/ShareActivity.java`
-7. `src/com/getsub/share/SubtitleDownloadService.java`
-8. `src/com/getsub/share/SubtitleFetcher.java`
+6. `src/com/getsub/share/PickerActivity.java`
+7. `src/com/getsub/share/ShareActivity.java`
+8. `src/com/getsub/share/SubtitleDownloadService.java`
+9. `src/com/getsub/share/SubtitleFetcher.java`
 
 ---
 
@@ -53,7 +54,7 @@
         <activity
             android:name=".ShareActivity"
             android:label="@string/app_name"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:theme="@android:style/Theme.NoDisplay"
             android:noHistory="true"
             android:excludeFromRecents="true"
             android:exported="true">
@@ -63,6 +64,13 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".PickerActivity"
+            android:theme="@android:style/Theme.Material.Dialog.Alert"
+            android:noHistory="true"
+            android:excludeFromRecents="true"
+            android:exported="false" />
 
         <service
             android:name=".SubtitleDownloadService"
@@ -128,7 +136,8 @@ aapt2 link \
 
 echo "=== Step 3: Compile Java ==="
 javac \
-  -source 1.8 -target 1.8 -encoding UTF-8 \
+  -source 1.8 -target 1.8 \
+  -encoding UTF-8 \
   -classpath "$ANDROID_JAR" \
   -d "$OBJ" \
   "$GEN/com/getsub/share/R.java" \
@@ -223,6 +232,7 @@ public class JobStore {
         return addJob(ctx, url, "en");
     }
 
+    /** v2.6: jobs remember which subtitle language was requested. */
     public static synchronized int addJob(Context ctx, String url, String lang) {
         JSONArray jobs = readAll(ctx);
         int id = nextId(jobs);
@@ -230,9 +240,9 @@ public class JobStore {
         try {
             job.put("id", id);
             job.put("url", url);
+            job.put("lang", (lang == null || lang.trim().length() == 0) ? "en" : lang.trim());
             job.put("status", STATUS_QUEUED);
             job.put("result", "");
-            job.put("lang", lang == null || lang.isEmpty() ? "en" : lang);
             job.put("time", timestamp());
         } catch (JSONException e) {
             // fields are all simple strings/ints; this shouldn't happen
@@ -522,19 +532,18 @@ public class MainActivity extends Activity {
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         editLp.setMargins(0, 0, dp(10), 0);
 
-        // v2.6: language-code field (remembers last choice; default en).
-        // Declared before fetchBtn because its onClick reads it.
+        // v2.6: compact language field (select-all-on-focus: typing replaces 'en')
         final EditText langInput = new EditText(this);
-        langInput.setText(getSharedPreferences("getsub", MODE_PRIVATE)
-                .getString("lang", "en"));
+        langInput.setText("en");
         langInput.setHint("en");
         langInput.setHintTextColor(C_TEXT2);
         langInput.setTextColor(C_TEXT1);
         langInput.setTextSize(14);
         langInput.setSingleLine(true);
+        langInput.setSelectAllOnFocus(true);
         langInput.setGravity(Gravity.CENTER);
         langInput.setBackground(roundRect(C_INPUT, dp(12)));
-        langInput.setPadding(dp(10), dp(14), dp(10), dp(14));
+        langInput.setPadding(dp(6), dp(14), dp(6), dp(14));
         LinearLayout.LayoutParams langLp = new LinearLayout.LayoutParams(
                 dp(56), LinearLayout.LayoutParams.WRAP_CONTENT);
         langLp.setMargins(0, 0, dp(10), 0);
@@ -556,15 +565,14 @@ public class MainActivity extends Activity {
                             "Paste a YouTube link first", Toast.LENGTH_SHORT).show();
                     return;
                 }
-                String lang = langInput.getText().toString().trim();
-                if (lang.isEmpty()) lang = "en";
-                getSharedPreferences("getsub", MODE_PRIVATE)
-                        .edit().putString("lang", lang).apply();
-                int jobId = JobStore.addJob(MainActivity.this, text, lang);
+                int jobId = JobStore.addJob(MainActivity.this, text,
+                        langInput.getText().toString().trim());
                 Intent si = new Intent(MainActivity.this, SubtitleDownloadService.class);
                 si.putExtra(SubtitleDownloadService.EXTRA_JOB_ID, jobId);
                 si.putExtra(SubtitleDownloadService.EXTRA_URL, text);
-                si.putExtra(SubtitleDownloadService.EXTRA_LANG, lang);
+                String lang = langInput.getText().toString().trim();
+                si.putExtra(SubtitleDownloadService.EXTRA_LANG,
+                        lang.isEmpty() ? "en" : lang);
                 startForegroundService(si);
                 urlInput.setText("");
                 Toast.makeText(MainActivity.this,
@@ -934,7 +942,7 @@ public class MainActivity extends Activity {
 
 ---
 
-## FILE: `src/com/getsub/share/ShareActivity.java`
+## FILE: `src/com/getsub/share/PickerActivity.java`
 
 ```java
 package com.getsub.share;
@@ -951,12 +959,96 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 /**
- * Share-sheet entry point. v2.6: instead of being fully invisible and always
- * fetching English, shows a tiny language picker dialog over the sharing app
- * (translucent theme in the manifest). One tap ("Get") starts the background
- * job; Cancel / back aborts without creating a job. The chosen language is
- * remembered in SharedPreferences and reused as the next default.
+ * v2.6: tiny language picker for the share path. ShareActivity stays
+ * invisible (Theme.NoDisplay) and forwards the shared text here; this
+ * dialog-themed activity asks which subtitle language to fetch before
+ * starting the download service. Cancel = no job, nothing downloaded.
  */
+public class PickerActivity extends Activity {
+
+    public static final String EXTRA_SHARED_TEXT = "com.getsub.share.SHARED_TEXT";
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        String text = getIntent().getStringExtra(EXTRA_SHARED_TEXT);
+        if (text == null || text.trim().length() == 0) {
+            finish();
+            return;
+        }
+        final String shared = text.trim();
+
+        int pad = Math.round(24 * getResources().getDisplayMetrics().density);
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(pad, pad / 2, pad, 0);
+
+        final EditText langInput = new EditText(this);
+        langInput.setSingleLine(true);
+        langInput.setText("en");
+        langInput.setSelectAllOnFocus(true);
+        langInput.setGravity(Gravity.CENTER);
+        box.addView(langInput);
+
+        TextView hint = new TextView(this);
+        hint.setText("Language code of the track to fetch (en, es, de, ja, ...).\n"
+                + "If the video lacks it, the job reports the available languages.");
+        hint.setTextSize(12);
+        box.addView(hint);
+
+        new AlertDialog.Builder(this)
+                .setTitle("GetSub — subtitle language")
+                .setMessage(shared)
+                .setView(box)
+                .setPositiveButton("Fetch", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        String lang = langInput.getText().toString().trim();
+                        if (lang.length() == 0) {
+                            lang = "en";
+                        }
+                        int jobId = JobStore.addJob(PickerActivity.this, shared, lang);
+                        Intent si = new Intent(PickerActivity.this, SubtitleDownloadService.class);
+                        si.putExtra(SubtitleDownloadService.EXTRA_JOB_ID, jobId);
+                        si.putExtra(SubtitleDownloadService.EXTRA_URL, shared);
+                        si.putExtra(SubtitleDownloadService.EXTRA_LANG, lang);
+                        startForegroundService(si);
+                        Toast.makeText(PickerActivity.this,
+                                "GetSub: fetching subtitles...", Toast.LENGTH_SHORT).show();
+                        finish();
+                    }
+                })
+                .setNegativeButton("Cancel", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        finish();
+                    }
+                })
+                .setOnCancelListener(new DialogInterface.OnCancelListener() {
+                    @Override
+                    public void onCancel(DialogInterface d) {
+                        finish();
+                    }
+                })
+                .show();
+    }
+}
+```
+
+---
+
+## FILE: `src/com/getsub/share/ShareActivity.java`
+
+```java
+package com.getsub.share;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.os.Bundle;
+import android.widget.Toast;
+
 public class ShareActivity extends Activity {
 
     @Override
@@ -974,64 +1066,13 @@ public class ShareActivity extends Activity {
             finish();
             return;
         }
-        final String text = sharedText.trim();
+        sharedText = sharedText.trim();
 
-        String lastLang = getSharedPreferences("getsub", MODE_PRIVATE).getString("lang", "en");
-
-        final EditText langInput = new EditText(this);
-        langInput.setText(lastLang);
-        langInput.setSingleLine(true);
-        langInput.setGravity(Gravity.CENTER);
-        TextView label = new TextView(this);
-        label.setText("Language code:");
-        label.setPadding(0, 0, 24, 0);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.HORIZONTAL);
-        box.setPadding(48, 24, 48, 0);
-        box.addView(label);
-        box.addView(langInput, new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        new AlertDialog.Builder(this)
-                .setTitle("GetSub")
-                .setMessage("Fetch subtitles for:\n"
-                        + (text.length() > 90 ? text.substring(0, 90) + "\u2026" : text))
-                .setView(box)
-                .setPositiveButton("Get", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int which) {
-                        String lang = langInput.getText().toString().trim();
-                        if (lang.isEmpty()) lang = "en";
-                        getSharedPreferences("getsub", MODE_PRIVATE)
-                                .edit().putString("lang", lang).apply();
-                        startJob(text, lang);
-                    }
-                })
-                .setNegativeButton("Cancel", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int which) {
-                        finish();
-                    }
-                })
-                .setOnCancelListener(new DialogInterface.OnCancelListener() {
-                    @Override
-                    public void onCancel(DialogInterface d) {
-                        finish();
-                    }
-                })
-                .show();
-    }
-
-    private void startJob(String sharedText, String lang) {
-        int jobId = JobStore.addJob(this, sharedText, lang);
-
-        Intent serviceIntent = new Intent(this, SubtitleDownloadService.class);
-        serviceIntent.putExtra(SubtitleDownloadService.EXTRA_JOB_ID, jobId);
-        serviceIntent.putExtra(SubtitleDownloadService.EXTRA_URL, sharedText);
-        serviceIntent.putExtra(SubtitleDownloadService.EXTRA_LANG, lang);
-        startForegroundService(serviceIntent);
-
-        Toast.makeText(this, "GetSub: fetching subtitles...", Toast.LENGTH_SHORT).show();
+        // v2.6: the share path now asks for a language first (PickerActivity,
+        // dialog-themed). ShareActivity itself stays invisible by design.
+        Intent picker = new Intent(this, PickerActivity.class);
+        picker.putExtra(PickerActivity.EXTRA_SHARED_TEXT, sharedText);
+        startActivity(picker);
         finish();
     }
 }
@@ -1247,7 +1288,6 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -1651,36 +1691,21 @@ public class SubtitleFetcher {
     }
 
     static JSONObject findTrack(JSONArray tracks, String wantLang) throws Exception {
-        // v2.6 matching passes, best first: exact > case-insensitive >
-        // dash-prefix ("en" matches "en-US"/"en-GB"); within each pass a
-        // manual/uploaded track beats an auto-generated (asr) one.
-        JSONObject exactManual = null, exactAuto = null;
-        JSONObject ciManual = null, ciAuto = null;
-        JSONObject prefixManual = null, prefixAuto = null;
+        JSONObject autoMatch = null;
         List<String> available = new ArrayList<String>();
-        String want = wantLang == null ? "" : wantLang.trim();
-        String wantLower = want.toLowerCase(Locale.ROOT);
         for (int i = 0; i < tracks.length(); i++) {
             JSONObject t = tracks.getJSONObject(i);
             String lc = t.optString("languageCode", "");
             if (!available.contains(lc)) available.add(lc);
-            boolean auto = "asr".equals(t.optString("kind", ""));
-            String lcLower = lc.toLowerCase(Locale.ROOT);
-            if (lc.equals(want)) {
-                if (auto) { if (exactAuto == null) exactAuto = t; }
-                else if (exactManual == null) exactManual = t;
-            } else if (lcLower.equals(wantLower)) {
-                if (auto) { if (ciAuto == null) ciAuto = t; }
-                else if (ciManual == null) ciManual = t;
-            } else if (want.length() > 0 && lcLower.startsWith(wantLower + "-")) {
-                if (auto) { if (prefixAuto == null) prefixAuto = t; }
-                else if (prefixManual == null) prefixManual = t;
+            if (lc.equals(wantLang)) {
+                if (!"asr".equals(t.optString("kind", ""))) {
+                    return t; // prefer a manual/uploaded track over auto-generated
+                } else if (autoMatch == null) {
+                    autoMatch = t;
+                }
             }
         }
-        JSONObject[] prefs = {exactManual, exactAuto, ciManual, ciAuto, prefixManual, prefixAuto};
-        for (JSONObject t : prefs) {
-            if (t != null) return t;
-        }
+        if (autoMatch != null) return autoMatch;
         throw new Exception("No '" + wantLang + "' subtitles found. Available: " + joinList(available, ", "));
     }
 

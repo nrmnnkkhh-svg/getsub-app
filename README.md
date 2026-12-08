@@ -29,7 +29,7 @@ Requirements: `openjdk-21`, `aapt`, `aapt2`, `apksigner`, `dx`, `zip`, `unzip`, 
 | `build.sh` | Full on-device build + sign pipeline |
 | `res/values/strings.xml` | App name resources |
 | `res/drawable/ic_launcher.png` | Custom launcher icon (brand purple, generated) |
-| `src/com/getsub/share/` | `ShareActivity`, `MainActivity`, `JobStore`, `SubtitleFetcher`, `SubtitleDownloadService` |
+| `src/com/getsub/share/` | `ShareActivity`, `PickerActivity`, `MainActivity`, `JobStore`, `SubtitleFetcher`, `SubtitleDownloadService` |
 | `build/apk/app.apk` | Built, signed APK |
 | `PROJECT_CAPSULE.md` | Full project memory: history, source, design, troubleshooting |
 | `getsub-app-full-source.md` | Generated full-source snapshot (regenerated on every change per the rule below) |
@@ -45,7 +45,7 @@ Any AI working on this project **must**, every time any change is applied (code,
 
 1. **Update `PROJECT_CAPSULE.md`** to reflect the change — new/edited files, new version or changelog entry, updated file map, and any new troubleshooting notes.
 2. **Save the updated capsule to the phone's Download folder** — copy it to `~/storage/downloads/PROJECT_CAPSULE.md` every time, so the latest memory is always available outside the project folder.
-3. **Save a fresh full-source MD** — regenerate `~/storage/downloads/getsub-app-full-source.md` (all 8 source files, fenced code blocks) so the rebuildable snapshot never goes stale.
+3. **Save a fresh full-source MD** — regenerate `~/storage/downloads/getsub-app-full-source.md` (all 9 source files, fenced code blocks) so the rebuildable snapshot never goes stale.
 4. **Report the changes** to the user in the reply — what changed, why, files touched, verification done, and what the user needs to do next (rebuild, reinstall, grant permission, etc.).
 
 Do not skip the capsule update, the Download-folder copies, or the full-source export. A code change without all three is an incomplete task.

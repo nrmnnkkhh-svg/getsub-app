@@ -162,19 +162,18 @@ public class MainActivity extends Activity {
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         editLp.setMargins(0, 0, dp(10), 0);
 
-        // v2.6: language-code field (remembers last choice; default en).
-        // Declared before fetchBtn because its onClick reads it.
+        // v2.6: compact language field (select-all-on-focus: typing replaces 'en')
         final EditText langInput = new EditText(this);
-        langInput.setText(getSharedPreferences("getsub", MODE_PRIVATE)
-                .getString("lang", "en"));
+        langInput.setText("en");
         langInput.setHint("en");
         langInput.setHintTextColor(C_TEXT2);
         langInput.setTextColor(C_TEXT1);
         langInput.setTextSize(14);
         langInput.setSingleLine(true);
+        langInput.setSelectAllOnFocus(true);
         langInput.setGravity(Gravity.CENTER);
         langInput.setBackground(roundRect(C_INPUT, dp(12)));
-        langInput.setPadding(dp(10), dp(14), dp(10), dp(14));
+        langInput.setPadding(dp(6), dp(14), dp(6), dp(14));
         LinearLayout.LayoutParams langLp = new LinearLayout.LayoutParams(
                 dp(56), LinearLayout.LayoutParams.WRAP_CONTENT);
         langLp.setMargins(0, 0, dp(10), 0);
@@ -196,15 +195,14 @@ public class MainActivity extends Activity {
                             "Paste a YouTube link first", Toast.LENGTH_SHORT).show();
                     return;
                 }
-                String lang = langInput.getText().toString().trim();
-                if (lang.isEmpty()) lang = "en";
-                getSharedPreferences("getsub", MODE_PRIVATE)
-                        .edit().putString("lang", lang).apply();
-                int jobId = JobStore.addJob(MainActivity.this, text, lang);
+                int jobId = JobStore.addJob(MainActivity.this, text,
+                        langInput.getText().toString().trim());
                 Intent si = new Intent(MainActivity.this, SubtitleDownloadService.class);
                 si.putExtra(SubtitleDownloadService.EXTRA_JOB_ID, jobId);
                 si.putExtra(SubtitleDownloadService.EXTRA_URL, text);
-                si.putExtra(SubtitleDownloadService.EXTRA_LANG, lang);
+                String lang = langInput.getText().toString().trim();
+                si.putExtra(SubtitleDownloadService.EXTRA_LANG,
+                        lang.isEmpty() ? "en" : lang);
                 startForegroundService(si);
                 urlInput.setText("");
                 Toast.makeText(MainActivity.this,
